@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dermoscopic Skin Lesion Triage & Explainability</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+
+<body>
+    <div class="page-wrapper">
+
+        <!-- ZONE 1: CLINICAL GUARDRAIL BANNER -->
+        <header class="guardrail-banner" role="alert">
+            <div class="guardrail-icon" aria-hidden="true">⚠</div>
+            <div class="guardrail-text">
+                <strong>Early-Stage Screening Aid Only — Not a Clinical Diagnosis or Biopsy Replacement.</strong>
+                <span>
+                    Trained exclusively on magnified dermoscopic images (HAM10000); not validated for standard
+                    smartphone photos.
+                    All pigmented or changing lesions require evaluation by a qualified dermatologist.
+                </span>
+            </div>
+        </header>
+
+        <div class="title-row">
+            <div>
+                <h1>Dermoscopic Skin Lesion Triage System</h1>
+                <p class="subtitle">7-Class Differential Screening with Hook-Based Grad-CAM Visual Explainability</p>
+            </div>
+            <div class="triage-legend">
+                <span class="legend-pill pill-high">High Priority: mel, bcc</span>
+                <span class="legend-pill pill-elevated">Elevated: akiec</span>
+                <span class="legend-pill pill-routine">Routine: bkl, nv, df, vasc</span>
+            </div>
+        </div>
+
+        <!-- ZONE 2: CONTROLS & UPLOAD BAR -->
+        <section class="card controls-card">
+            <form id="screening-form" method="POST" action="{{ url_for('index') }}" enctype="multipart/form-data">
+                <input type="hidden" id="cached_image_b64" name="cached_image_b64" value="{{ cached_image_b64 }}" />
+
+                <div class="controls-grid">
+                    <div class="control-group">
+                        <label for="image">1. Upload Dermoscopic Image <span class="hint">(PNG/JPG/WEBP, max 10
+                                MB)</span></label>
+                        <input type="file" id="image" name="image" accept=".png,.jpg,.jpeg,.bmp,.webp" />
+                        {% if cached_image_b64 %}
+                        <span class="cached-badge">
+                            ✓ Image loaded in session — switch model or Grad-CAM target below without re-uploading.
+                        </span>
+                        {% endif %}
+                    </div>
+
+                    <div class="control-group">
+                        <label for="arch">2. Backbone Model</label>
+                        <select id="arch" name="arch" class="auto-rerun-select">
+                            {% for m in available_models %}
+                            <option value="{{ m.arch }}" {% if m.arch==selected_arch %}selected{% endif %}>
+                                {{ m.label }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="gradcam_class">3. Grad-CAM Target Focus</label>
+                        <select id="gradcam_class" name="gradcam_class" class="auto-rerun-select">
+                            <option value="auto" {% if selected_gradcam_class=='auto' %}selected{% endif %}>
+                                Top Predicted Class (Auto)
+                            </option>
+                            {% for code in class_names %}
+                            <option value="{{ code }}" {% if selected_gradcam_class==code %}selected{% endif %}>
+                                {{ code }} — {{ class_descriptions[code] }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="control-group submit-group">
+                        <button type="submit" class="btn-primary" id="submit-btn">
+                            Run Screening Analysis
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </section>
+
+        {% if error %}
+        <div class="error-banner" role="alert">
+            <strong>Input / Configuration Notice:</strong> {{ error }}
+        </div>
+        {% endif %}
+
+        {% if result %}
+        <!-- ZONE 3: SCREENING RESULT & TRIAGE HEADER -->
+        <section class="triage-header triage-{{ result.triage.risk_level }}">
+            <div class="triage-main">
+                <span class="triage-badge badge-{{ result.triage.risk_level }}">
+                    TRIAGE: {{ result.triage.priority | upper }}
+                </span>
+                <h2>
+                    Top Prediction: {{ result.predicted_name }}
+                    <span class="code-tag">({{ result.predicted_class }})</span>
+                    — <strong>{{ "%.2f"|format(result.confidence_pct) }}%</strong> Confidence
+                </h2>
+                <p class="triage-action">{{ result.triage.action }}</p>
+            </div>
+            <div class="triage-meta">
+                <div class="meta-item">
+                    <span class="meta-label">Active Backbone</span>
+                    <span class="meta-value">{{ result.model_short_name }}</span>
+                </div>
+                <div class="meta-item">
+                    <span class="meta-label">CPU Inference + Grad-CAM</span>
+                    <span class="meta-value">{{ "%.1f"|format(result.latency_ms) }} ms</span>
+                </div>
+            </div>
+        </section>
+
+        {% if result.secondary_alerts %}
+        <section class="secondary-alert" role="alert">
+            <div class="alert-title">
+                ⚠ Secondary High-Risk Screening Alert (>15% Threshold Exceeded)
+            </div>
+            <p>
+                Although a lower-risk lesion ranked first, elevated probability was detected for:
+                {% for alert in result.secondary_alerts %}
+                <strong>{{ alert.name }} ({{ alert.code }}) at {{ "%.2f"|format(alert.percentage) }}%</strong>{% if not
+                loop.last %}, {% endif %}
+                {% endfor %}.
+                Specialist dermoscopic evaluation is strongly advised to rule out malignancy.
+            </p>
+        </section>
+        {% endif %}
+
+        <!-- ZONE 4: VISUAL EXPLAINABILITY & 7-CLASS PROBABILITY BREAKDOWN -->
+        <div class="results-grid">
+            <!-- LEFT PANEL: 224x224 CROP + GRAD-CAM OVERLAY -->
+            <section class="card">
+                <div class="card-header">
+                    <h3>Spatial Visual Explainability (Grad-CAM)</h3>
+                    <span class="focus-pill">
+                        Attention Target: <strong>{{ result.gradcam_class }}</strong> ({{
+                        class_descriptions[result.gradcam_class] }})
+                    </span>
+                </div>
+
+                <div class="image-pair">
+                    <figure class="image-box">
+                        <img src="{{ result.input_crop_b64 }}" alt="224x224 Center-Cropped Dermoscopic Input" />
+                        <figcaption>
+                            <strong>224×224 Model Input</strong>
+                            <span>Resize(256) → CenterCrop(224)</span>
+                        </figcaption>
+                    </figure>
+
+                    <figure class="image-box">
+                        <img src="{{ result.gradcam_overlay_b64 }}" alt="Grad-CAM Spatial Attention Heatmap Overlay" />
+                        <figcaption>
+                            <strong>Grad-CAM Attention Overlay</strong>
+                            <span>7×7 Final Block → Bilinear Upsample</span>
+                        </figcaption>
+                    </figure>
+                </div>
+
+                <p class="explain-note">
+                    Warm red/yellow regions indicate spatial features that contributed most strongly to the
+                    <strong>{{ result.gradcam_class }}</strong> score. Verify that activation centers on the lesion
+                    rather than border vignettes or hair artifacts.
+                </p>
+            </section>
+
+            <!-- RIGHT PANEL: 7-CLASS SOFTMAX PROBABILITIES -->
+            <section class="card">
+                <div class="card-header">
+                    <h3>7-Class Softmax Probability Distribution</h3>
+                    <span class="focus-pill">Ranked Descending</span>
+                </div>
+
+                <div class="prob-list">
+                    {% for item in result.ranked_probabilities %}
+                    {% set is_high_risk = item.code in ['mel', 'bcc'] %}
+                    {% set is_elevated = item.code == 'akiec' %}
+                    <div class="prob-row {% if loop.first %}prob-row-top{% endif %}">
+                        <div class="prob-label-line">
+                            <span class="prob-name">
+                                <span class="prob-code">{{ item.code }}</span>
+                                {{ item.name }}
+                            </span>
+                            <span class="prob-pct">{{ "%.2f"|format(item.percentage) }}%</span>
+                        </div>
+                        <div class="prob-track">
+                            <div class="prob-fill {% if is_high_risk %}fill-high{% elif is_elevated %}fill-elevated{% else %}fill-routine{% endif %}"
+                                style="width: {{ [item.percentage, 100.0] | min }}%;"></div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+        </div>
+        {% endif %}
+
+        <footer class="footer-note">
+            Deterministic preprocessing: <code>Resize(256) → CenterCrop(224) → ImageNet Normalize</code> |
+            Stateless in-memory inference (zero patient images written to disk).
+        </footer>
+    </div>
+
+    <script>
+        // If an image is already loaded in session, switching model or Grad-CAM class re-runs automatically
+        document.querySelectorAll(".auto-rerun-select").forEach(function (selectEl) {
+            selectEl.addEventListener("change", function () {
+                const cachedInput = document.getElementById("cached_image_b64");
+                const fileInput = document.getElementById("image");
+                if ((cachedInput && cachedInput.value.trim() !== "") || (fileInput && fileInput.files.length > 0)) {
+                    document.getElementById("submit-btn").textContent = "Updating Analysis...";
+                    document.getElementById("screening-form").submit();
+                }
+            });
+        });
+
+        // Clear stale cached image only after a brand-new file is selected so the new upload takes precedence
+        document.getElementById("image").addEventListener("change", function () {
+            if (this.files && this.files.length > 0) {
+                document.getElementById("submit-btn").textContent = "Analyze New Image";
+            }
+        });
+    </script>
+</body>
+
+</html>
