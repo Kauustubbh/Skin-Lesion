@@ -1,0 +1,12 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+notebooks/
+data/
+models/*.pth
+*.png
+*.csv
+*.docx

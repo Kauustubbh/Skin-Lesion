@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import io
 import time
 
@@ -135,9 +136,13 @@ def get_predictor(
     arch: str = MODEL_ARCH,
     weights_path: str = MODEL_WEIGHTS_PATH,
 ) -> SkinLesionPredictor:
-    """Return a cached CPU SkinLesionPredictor instance."""
+    """Return a cached CPU SkinLesionPredictor, keeping at most 1 model in RAM."""
     key = (arch.lower().strip(), str(weights_path))
     if key not in _PREDICTOR_CACHE:
+        for old_predictor in _PREDICTOR_CACHE.values():
+            old_predictor.close()
+        _PREDICTOR_CACHE.clear()
+        gc.collect()
         _PREDICTOR_CACHE[key] = SkinLesionPredictor(arch=key[0], weights_path=key[1], device="cpu")
     return _PREDICTOR_CACHE[key]
 

@@ -2,12 +2,8 @@
 --extra-index-url https://pypi.org/simple
 torch>=2.0.0
 torchvision>=0.15.0
-flask
-gunicorn
-scikit-learn
-pandas
+flask>=3.0.0
+gunicorn>=21.2.0
 numpy
 matplotlib
 pillow
-kaggle
-seaborn
